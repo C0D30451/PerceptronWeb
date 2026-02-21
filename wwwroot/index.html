@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Percettrone - Epoche</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    body { font-family: system-ui, Arial; margin: 16px; }
+    .row { display:flex; gap:12px; flex-wrap:wrap; align-items:center; }
+    input { width: 90px; padding: 6px; }
+    button { padding: 8px 12px; cursor:pointer; }
+    canvas { max-width: 900px; }
+    #info { margin-top: 10px; white-space: pre-wrap; }
+  </style>
+</head>
+<body>
+  <h2>Percettrone (OR) – grafico per epoca 📈</h2>
+
+  <div class="row">
+    <label>Epoche: <input id="epochs" type="number" value="30" min="1" max="200"></label>
+    <label>Learning rate (lr): <input id="lr" type="number" value="0.2" step="0.05" min="0.01" max="5"></label>
+    <label>Intervallo (ms): <input id="intervalMs" type="number" value="300" min="50" max="5000" step="50"></label>
+    <button id="run">Allena & anima</button>
+  </div>
+
+  <canvas id="chart" width="900" height="450"></canvas>
+  <div id="info"></div>
+
+<script>
+// Associazione JS -> HTML: prende il <canvas id="chart"> dal DOM.
+const ctx = document.getElementById("chart");
+const info = document.getElementById("info");
+
+let chart;
+let animationTimer = null;
+
+function makeChart() {
+  if (chart) chart.destroy();
+
+  // Qui Chart.js crea/renderizza il grafico sul canvas "ctx".
+  chart = new Chart(ctx, {
+    type: 'scatter',
+    data: {
+      datasets: [
+        {
+          label: 'Classe 0',
+          // Stile non specificato: Chart.js usera' colori/marker di default.
+          data: [],
+        },
+        {
+          label: 'Classe 1',
+          // Stile non specificato: Chart.js usera' colori/marker di default.
+          data: [],
+        },
+        {
+          type: 'line',
+          label: 'Frontiera (retta)',
+          data: [],
+          parsing: false,
+          pointRadius: 0,
+          borderWidth: 2,
+        }
+      ]
+    },
+    options: {
+      animation: false,
+      scales: {
+        x: { min: -0.2, max: 1.2, title: { display: true, text: 'x1' } },
+        y: { min: -0.2, max: 1.2, title: { display: true, text: 'x2' } }
+      }
+    }
+  });
+}
+
+function setPoints(data) {
+  // Qui separi i punti per etichetta y:
+  // y=0 -> dataset "Classe 0", y=1 -> dataset "Classe 1".
+  const zeros = data.filter(p => p.y === 0).map(p => ({x: p.x1, y: p.x2}));
+  const ones  = data.filter(p => p.y === 1).map(p => ({x: p.x1, y: p.x2}));
+  // Qui "Classe 0" viene riempita.
+  chart.data.datasets[0].data = zeros;
+  // Qui "Classe 1" viene riempita.
+  chart.data.datasets[1].data = ones;
+}
+
+function decisionLine(w1, w2, b) {
+  // xA e xB sono scelti a mano nel frontend (non vengono dal backend):
+  // coincidono con i limiti asse X, cosi' la retta copre tutto il grafico.
+  const xA = -0.2, xB = 1.2;
+
+  if (Math.abs(w2) < 1e-9) {
+    // Caso retta verticale: x = -b/w1
+    const x = (-b / (Math.abs(w1) < 1e-9 ? 1e-9 : w1));
+    return [{x, y: -0.2}, {x, y: 1.2}];
+  }
+
+  // yA e yB sono coordinate Y della frontiera lineare (non label di classe):
+  // si ottengono sostituendo xA/xB in y = -(w1*x + b)/w2.
+  const yA = -(w1 * xA + b) / w2;
+  const yB = -(w1 * xB + b) / w2;
+  return [{x: xA, y: yA}, {x: xB, y: yB}];
+}
+
+async function run() {
+  if (animationTimer) {
+    clearInterval(animationTimer);
+    animationTimer = null;
+  }
+
+  makeChart();
+
+  const epochs = Number(document.getElementById("epochs").value || 30);
+  const lr = Number(document.getElementById("lr").value || 0.2);
+  const rawIntervalMs = Number(document.getElementById("intervalMs").value || 300);
+  const intervalMs = Math.min(5000, Math.max(50, rawIntervalMs));
+
+  const res = await fetch(`/api/train?epochs=${encodeURIComponent(epochs)}&lr=${encodeURIComponent(lr)}&t=${Date.now()}`, {
+    cache: "no-store"
+  });
+  const json = await res.json();
+
+  setPoints(json.data);
+  // Primo redraw dopo aver caricato i punti delle classi.
+  chart.update();
+
+  // Usa solo le epoche reali restituite dal backend.
+  const history = Array.isArray(json.history) ? [...json.history] : [];
+  if (history.length === 0) {
+    info.textContent = "Nessuna epoca ricevuta dal server.";
+    return;
+  }
+
+  // Anima: una epoca ogni "intervalMs" millisecondi (configurabile da input).
+  let i = 0;
+  const renderEpoch = () => {
+    const st = history[i];
+    chart.data.datasets[2].data = decisionLine(st.w1, st.w2, st.b);
+    // Redraw per mostrare la frontiera aggiornata a ogni epoca.
+    chart.update();
+
+    info.textContent =
+`Epoca ${st.epoch}
+w1 = ${st.w1.toFixed(3)}, w2 = ${st.w2.toFixed(3)}, b = ${st.b.toFixed(3)}
+errors = ${st.errors}, accuracy = ${st.acc.toFixed(2)}`;
+
+    i++;
+    if (i >= history.length && animationTimer) {
+      clearInterval(animationTimer);
+      animationTimer = null;
+    }
+  };
+
+  // Mostra subito la prima epoca senza attendere il primo tick.
+  renderEpoch();
+
+  animationTimer = setInterval(() => {
+    if (i < history.length) renderEpoch();
+  }, intervalMs);
+}
+
+document.getElementById("run").addEventListener("click", run);
+makeChart();
+</script>
+</body>
+</html>

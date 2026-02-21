@@ -1,0 +1,32 @@
+# Build output
+bin/
+obj/
+out/
+
+# User-specific files
+*.user
+*.rsuser
+*.suo
+
+# Visual Studio / Rider
+.vs/
+.idea/
+_ReSharper*/
+*.[Rr]e[Ss]harper
+
+# VS Code local settings/cache
+.vscode/*.log
+.vscode/*.pid
+.vscode/.ropeproject/
+
+# NuGet
+*.nupkg
+*.snupkg
+packages/
+
+# ASP.NET / tooling caches
+wwwroot/lib/
+
+# OS-generated files
+.DS_Store
+Thumbs.db
